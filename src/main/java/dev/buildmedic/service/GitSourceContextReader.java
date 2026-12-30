@@ -51,6 +51,19 @@ public final class GitSourceContextReader {
             if (referencedNames.contains(basename) && selected.size() < MAX_FILES) selected.add(file);
         }
         if (selected.isEmpty()) return "";
+        List<String> testFiles = List.copyOf(selected);
+        for (String file : testFiles) {
+            String basename = file.substring(file.lastIndexOf('/') + 1);
+            if (!basename.endsWith("Test.java")) continue;
+            String productionName = basename.substring(0, basename.length() - "Test.java".length()) + ".java";
+            for (String candidate : javaFiles) {
+                if (candidate.endsWith("/" + productionName) && !selected.contains(candidate)) {
+                    selected.add(candidate);
+                    break;
+                }
+            }
+            if (selected.size() >= MAX_FILES) break;
+        }
 
         StringBuilder context = new StringBuilder();
         for (String file : selected) {

@@ -1,6 +1,7 @@
 package dev.buildmedic.cli;
 
 import dev.buildmedic.github.GitHubCliClient;
+import dev.buildmedic.github.PullRequestCommentPublisher;
 import dev.buildmedic.llm.OllamaClient;
 import dev.buildmedic.model.TriageReport;
 import dev.buildmedic.report.ReportWriter;
@@ -53,6 +54,10 @@ public final class TriageCommand implements Callable<Integer> {
             description = "Explicitly allow the proposed Java patch to be applied and Maven tests to run in a temporary worktree.")
     private boolean runTests;
 
+    @Option(names = "--post-pr-comment",
+            description = "Post one inline (when mapped to a PR-added line) or overall comment on an associated same-repository PR.")
+    private boolean postPrComment;
+
     @Option(names = "--max-log-chars", description = "Maximum sanitized log excerpt sent to the model.", defaultValue = "24000")
     private int maxLogChars;
 
@@ -60,6 +65,9 @@ public final class TriageCommand implements Callable<Integer> {
     public Integer call() throws Exception {
         if ((runId == null) == (logFile == null)) {
             throw new IllegalArgumentException("Specify exactly one of --run-id or --log-file.");
+        }
+        if (postPrComment && runId == null) {
+            throw new IllegalArgumentException("--post-pr-comment requires --run-id.");
         }
         if (runId != null && (repository == null || !repository.matches("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"))) {
             throw new IllegalArgumentException("--repo must be in owner/name form when --run-id is used.");
@@ -87,10 +95,11 @@ public final class TriageCommand implements Callable<Integer> {
                 new OllamaClient(ollamaUrl, model), new PatchValidator());
 
         TriageReport report;
+        GitHubCliClient.Run failedRun = null;
         if (runId != null) {
-            GitHubCliClient.Run run = github.getRun(root, repository, runId);
+            failedRun = github.getRun(root, repository, runId);
             String logs = github.getLogs(root, repository, runId);
-            report = service.triage(run.workflowName(), run.url(), run.headSha(), logs, root, testPath,
+            report = service.triage(failedRun.workflowName(), failedRun.url(), failedRun.headSha(), logs, root, testPath,
                     new WorktreeTester(processes), maxLogChars, runTests);
         } else {
             if (!log.toFile().isFile()) throw new IllegalArgumentException("Log file not found: " + log);
@@ -108,6 +117,11 @@ public final class TriageCommand implements Callable<Integer> {
         }
 
         new ReportWriter().write(report, reportFormat, reportFile, new PrintWriter(System.out, true));
+        if (postPrComment) {
+            PullRequestCommentPublisher.Result comment = new PullRequestCommentPublisher(processes)
+                    .publish(root, repository, failedRun, report);
+            System.out.println("PR feedback: " + comment.message());
+        }
         return report.patchTestPassed() ? 0 : 1;
     }
 }

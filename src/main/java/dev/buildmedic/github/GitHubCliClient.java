@@ -5,9 +5,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.buildmedic.safety.ProcessRunner;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 public final class GitHubCliClient {
-    public record Run(String workflowName, String conclusion, String headSha, String url) {}
+    public record PullRequest(int number, String headSha, String headRepository) {}
+    public record Run(String workflowName, String conclusion, String headSha, String url,
+            List<PullRequest> pullRequests) {}
 
     private final ProcessRunner processes;
     private final ObjectMapper mapper = new ObjectMapper();
@@ -31,11 +35,38 @@ public final class GitHubCliClient {
             if (!sha.matches("[0-9a-fA-F]{40}")) {
                 throw new IOException("GitHub run did not provide a valid commit SHA.");
             }
+            List<PullRequest> pullRequests = getAssociatedPullRequests(repositoryPath, repository, runId);
             return new Run(json.path("name").asText("GitHub Actions"), conclusion, sha,
-                    json.path("url").asText(""));
+                    json.path("url").asText(""), pullRequests);
         } catch (com.fasterxml.jackson.core.JsonProcessingException exception) {
             throw new IOException("GitHub CLI returned invalid run metadata.");
         }
+    }
+
+    private List<PullRequest> getAssociatedPullRequests(Path repositoryPath, String repository, long runId)
+            throws IOException, InterruptedException {
+        ProcessRunner.Result result = processes.run(repositoryPath, "gh", "api",
+                "repos/" + repository + "/actions/runs/" + runId);
+        requireSuccess(result, "Could not read pull request details for the Actions run.");
+        try {
+            JsonNode root = mapper.readTree(result.stdout());
+            return parsePullRequests(root);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException exception) {
+            throw new IOException("GitHub returned invalid Actions run association data.");
+        }
+    }
+
+    static List<PullRequest> parsePullRequests(JsonNode root) {
+        List<PullRequest> pullRequests = new ArrayList<>();
+        for (JsonNode pullRequest : root.path("pull_requests")) {
+            int number = pullRequest.path("number").asInt(0);
+            String sha = pullRequest.path("head").path("sha").asText("");
+            String headRepository = pullRequest.path("head").path("repo").path("full_name").asText("");
+            if (number > 0 && sha.matches("[0-9a-fA-F]{40}") && !headRepository.isBlank()) {
+                pullRequests.add(new PullRequest(number, sha, headRepository));
+            }
+        }
+        return List.copyOf(pullRequests);
     }
 
     public String getLogs(Path repositoryPath, String repository, long runId) throws IOException, InterruptedException {

@@ -1,0 +1,83 @@
+name: BuildMedic PR triage
+
+on:
+  workflow_run:
+    workflows: ["BuildMedic CI"]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  triage:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: [self-hosted, Windows, X64, buildmedic]
+    timeout-minutes: 20
+    steps:
+      - name: Check out trusted default branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Check GitHub CLI and local Ollama
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          gh auth status
+          try {
+            $ollama = Invoke-RestMethod -Uri "http://localhost:11434/api/tags" -TimeoutSec 10
+          } catch {
+            throw "Ollama is not reachable at localhost:11434 for the self-hosted runner account."
+          }
+          if (-not ($ollama.models.name -contains "qwen2.5-coder:7b")) {
+            throw "The local Ollama model qwen2.5-coder:7b is not installed for the runner account."
+          }
+
+      - name: Build BuildMedic
+        shell: pwsh
+        run: .\mvnw.cmd --batch-mode --no-transfer-progress -DskipTests package
+
+      - name: Triage failed PR run and post feedback
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          java -jar .\target\buildmedic-0.1.0.jar triage `
+            --repo "$env:REPOSITORY" `
+            --run-id "$env:RUN_ID" `
+            --repo-path "$env:GITHUB_WORKSPACE" `
+            --test-path examples/ci-fixture `
+            --model qwen2.5-coder:7b `
+            --report json `
+            --output buildmedic-report.json `
+            --post-pr-comment
+          $triageExitCode = $LASTEXITCODE
+          if ($triageExitCode -gt 1) {
+            exit $triageExitCode
+          }
+          exit 0
+
+      - name: Upload triage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: buildmedic-report-${{ github.event.workflow_run.id }}
+          path: buildmedic-report.json
+          if-no-files-found: ignore
+          retention-days: 7

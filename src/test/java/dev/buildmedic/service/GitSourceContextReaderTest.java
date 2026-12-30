@@ -16,10 +16,12 @@ class GitSourceContextReaderTest {
     void readsOnlyJavaFilesReferencedByFailureAndNearbySiblingSources() throws Exception {
         Path repository = temp.resolve("repo");
         Path packageDirectory = repository.resolve("module/src/test/java/sample");
+        Path productionDirectory = repository.resolve("module/src/main/java/sample");
         Files.createDirectories(packageDirectory);
+        Files.createDirectories(productionDirectory);
         Files.writeString(packageDirectory.resolve("CalculatorTest.java"), "class CalculatorTest {}\n");
-        Files.writeString(packageDirectory.resolve("Calculator.java"), "class Calculator {}\n");
         Files.writeString(packageDirectory.resolve("Unrelated.java"), "class Unrelated {}\n");
+        Files.writeString(productionDirectory.resolve("Calculator.java"), "class Calculator {}\n");
         run(repository, "git", "init");
         run(repository, "git", "config", "user.name", "BuildMedic Test");
         run(repository, "git", "config", "user.email", "buildmedic@example.invalid");
@@ -31,7 +33,8 @@ class GitSourceContextReaderTest {
                 .read(repository, commit, Path.of("module"), "at sample.CalculatorTest.add(CalculatorTest.java:9)");
 
         assertTrue(context.contains("CalculatorTest.java"));
-        assertFalse(context.contains("Calculator.java"));
+        assertTrue(context.contains("module/src/main/java/sample/Calculator.java"));
+        assertTrue(context.contains("class Calculator {}"));
         assertFalse(context.contains("Unrelated.java"));
     }
 
