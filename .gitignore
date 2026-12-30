@@ -1,0 +1,4 @@
+target/
+/buildmedic-report.json
+/.buildmedic/
+.idea/

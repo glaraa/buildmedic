@@ -1,0 +1,30 @@
+name: BuildMedic CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  buildmedic:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Test BuildMedic
+        run: bash ./mvnw --batch-mode --no-transfer-progress clean verify
+
+      - name: Test demo Maven project
+        working-directory: examples/ci-fixture
+        run: bash ./mvnw --batch-mode --no-transfer-progress test
