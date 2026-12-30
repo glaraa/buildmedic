@@ -2,7 +2,7 @@
 
 BuildMedic is a local Java CLI prototype for triaging failed GitHub Actions runs. It fetches run metadata and logs with the GitHub CLI, redacts common credential patterns, and gives a locally running Ollama model a bounded failure excerpt plus relevant Java files from the failed commit. It validates the model's unified diff and only applies/runs it in a temporary Git worktree when you explicitly pass `--run-tests`.
 
-BuildMedic does **not** push, commit, create pull requests, execute model-generated shell commands, or modify your original checkout. A passing test in the temporary worktree is a suggestion for human review, not proof that a fix is correct.
+BuildMedic does **not** push, commit, create pull requests, execute model-generated shell commands, or modify your original checkout. Its optional PR-feedback mode posts a review comment only; a suggestion is not proof that a fix is correct.
 
 ## Requirements
 
@@ -115,7 +115,7 @@ gh auth status
 gh run list --repo OWNER/REPOSITORY
 ```
 
-For private repositories, authenticate with only the required read access to Actions and repository contents. BuildMedic does not need write access.
+For local triage, authenticate with read access to Actions and repository contents. The optional automated PR-feedback workflow uses its short-lived `GITHUB_TOKEN` with narrowly scoped comment permissions; it does not use a personal access token.
 
 ## Build and test
 
@@ -139,7 +139,7 @@ The included Maven wrapper downloads Maven on first use, so a separate Maven ins
 
 The root CI workflow runs BuildMedic's tests and a small passing Maven fixture. It does not need Ollama credentials or GitHub write permissions.
 
-BuildMedic sends only a bounded, sanitized failure excerpt and selected Java source to the local Ollama model. Override the model or server URL with `--model` and `--ollama-url`.
+BuildMedic sends only a bounded, sanitized failure excerpt and selected Java source to the local Ollama model. When a failing test is named in the stack trace, it also includes the matching production class when available so the model can compare test and implementation. BuildMedic rejects no-op, whitespace-only, and comment-only diffs and retries once with the rejection reason, diagnosis, and evidence. If the model still doesn't return a useful diff, the report keeps the diagnosis and says no patch was applied. Override the model or server URL with `--model` and `--ollama-url`.
 
 ## Publish this project as a public demo repository
 
@@ -180,6 +180,19 @@ java -jar path\to\buildmedic-0.1.0.jar triage `
 ```
 
 `--test-path` is the Maven project directory to test inside the temporary worktree and is also the allowed patch scope. Omit it only when the failed repository root is the Maven project and root-level patches are intended. BuildMedic checks out the failed run's commit in a detached worktree, downloads that commit from `origin` if it is not already local, reads Java files named in the failure excerpt, then validates a Java-only diff. With `--run-tests`, it applies the diff in the temporary worktree and runs that project's Maven wrapper (or installed Maven) with `test`.
+
+## Automate feedback on failed pull requests
+
+The optional `.github/workflows/buildmedic-pr-triage.yml` workflow runs after a failed `BuildMedic CI` run for a **same-repository pull request only**. It checks out BuildMedic from the trusted default branch, fetches the failed run's logs and source, and asks the local Ollama model for a suggestion. It never checks out or executes PR code, runs proposed tests, applies a patch, pushes a commit, or deploys. When a usable proposal exists, the comment includes the suggested diff for review; it is inline only when the proposal maps to a line added by the current PR and the PR head has not moved, otherwise it posts an overall PR comment. A JSON report is uploaded as a short-retention workflow artifact.
+
+To enable it:
+
+1. Add the workflow on the repository's default branch. `workflow_run` uses the workflow definition on that branch, so it won't activate until the change is merged there.
+2. Register a **Windows x64 self-hosted Actions runner** for the repository and give it the custom label `buildmedic`. Keep the runner online. GitHub's runner setup wizard provides the one-time registration token; do not save that token in the repository or a workflow file.
+3. Install Java 21, Git, GitHub CLI, and Ollama where the runner account can access them. Install `qwen2.5-coder:7b` for that same account and ensure Ollama serves its API at `http://localhost:11434` while jobs run.
+4. Allow the workflow's `GITHUB_TOKEN` permissions: `actions: read`, `contents: read`, `issues: write`, and `pull-requests: write`. These are declared in the workflow; do not add repository-content write or deployment credentials.
+
+The workflow ignores fork PRs and non-PR failures. Its patch allowlist is currently `examples/ci-fixture`; update `--test-path` deliberately if you adapt it to another project, since that path also limits which files BuildMedic can suggest changing. The self-hosted runner uses your machine's resources and local model, so treat PR logs and generated comments as untrusted input and keep the runner isolated from sensitive credentials.
 
 To analyze a local log file instead of GitHub:
 
@@ -224,7 +237,7 @@ Do not merge the deliberately failing commit. Delete the demo branch when finish
 
 ## What is protected
 
-- GitHub access is read-only through `gh`.
+- Local CLI access is read-only by default. `--post-pr-comment` is the explicit opt-in write path and is intended for the restricted workflow token.
 - Log excerpts are sanitized and capped before being sent to the local model.
 - Source context is limited to Java files named in the failure excerpt, then sanitized and capped.
 - Patch paths must stay inside `--test-path`; only `.java` files are accepted. Path traversal, `.git`, GitHub workflow files, build files, `.env` files, keys, scripts, and binary patches are rejected.
@@ -239,7 +252,7 @@ Do not merge the deliberately failing commit. Delete the demo branch when finish
 - The model can produce an incorrect or unsafe Java change. Path checks and an isolated worktree reduce risk but do not sandbox code; Maven tests can execute project code with your user permissions. Review the diff before using `--run-tests`.
 - Patch validation is intentionally conservative: only Java files inside the selected test scope are allowed. Dependency/build-file and workflow fixes can be diagnosed but are not patched by this prototype.
 - Maven test execution may require dependency downloads and can fail for unrelated network or environment reasons.
-- This is a local prototype; there is no hosted service, automatic PR creation, automatic commit, or unattended agent.
+- This is a local prototype; there is no hosted service, automatic PR creation, automatic commit, patch application, or deployment. Automated feedback requires your own registered self-hosted runner and local Ollama server.
 
 ## Troubleshooting
 
