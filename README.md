@@ -183,7 +183,7 @@ java -jar path\to\buildmedic-0.1.0.jar triage `
 
 ## Automate feedback on failed pull requests
 
-The optional `.github/workflows/buildmedic-pr-triage.yml` workflow runs after a failed `BuildMedic CI` run for a **same-repository pull request only**. It checks out BuildMedic from the trusted default branch, fetches the failed run's logs and source, and asks the local Ollama model for a suggestion. It never checks out or executes PR code, runs proposed tests, applies a patch, pushes a commit, or deploys. When a usable proposal exists, the comment includes the suggested diff for review; it is inline only when the proposal maps to a line added by the current PR and the PR head has not moved, otherwise it posts an overall PR comment. A JSON report is uploaded as a short-retention workflow artifact.
+The optional `.github/workflows/buildmedic-pr-triage.yml` workflow runs after a failed `BuildMedic CI` run for a **same-repository pull request only**. It checks out BuildMedic from the trusted default branch, fetches the failed run's logs and source, and asks the local Ollama model for a suggestion. It never checks out or executes PR code, runs proposed tests, applies a patch, pushes a commit, or deploys. A one-line replacement can be offered as a clickable GitHub **Apply suggestion** block only when its old line exactly matches a line added by the current PR. Other usable patches are shown as diff text; inline comments require a line match and an unchanged PR head, otherwise BuildMedic posts an overall PR comment. A JSON report is uploaded as a short-retention workflow artifact.
 
 To enable it:
 

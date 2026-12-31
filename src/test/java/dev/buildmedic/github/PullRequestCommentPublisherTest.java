@@ -1,6 +1,7 @@
 package dev.buildmedic.github;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
@@ -32,5 +33,53 @@ class PullRequestCommentPublisherTest {
                 "src/main/First.java", Set.of(2, 3, 11, 12),
                 "src/main/Second.java", Set.of(1)),
                 PullRequestCommentPublisher.parseAddedLines(diff));
+    }
+
+    @Test
+    void createsClickableSuggestionWhenProposedOldLineMatchesPrAddedLine() {
+        String diff = """
+                diff --git a/src/main/Calculator.java b/src/main/Calculator.java
+                --- a/src/main/Calculator.java
+                +++ b/src/main/Calculator.java
+                @@ -5 +5 @@
+                -        return left + right + 1;
+                +        return left + right;
+                """;
+
+        assertEquals("```suggestion\n        return left + right;\n```",
+                PullRequestCommentPublisher.clickableSuggestion(
+                        diff, "src/main/Calculator.java", 5, "        return left + right + 1;"));
+    }
+
+    @Test
+    void declinesClickableSuggestionWhenPrLineDoesNotMatchProposedOldLine() {
+        String diff = """
+                diff --git a/src/main/Calculator.java b/src/main/Calculator.java
+                --- a/src/main/Calculator.java
+                +++ b/src/main/Calculator.java
+                @@ -5 +5 @@
+                -        return left + right + 1;
+                +        return left + right;
+                """;
+
+        assertNull(PullRequestCommentPublisher.clickableSuggestion(
+                diff, "src/main/Calculator.java", 5, "        return left + right;"));
+    }
+
+    @Test
+    void declinesClickableSuggestionForMultiLinePatch() {
+        String diff = """
+                diff --git a/src/main/Calculator.java b/src/main/Calculator.java
+                --- a/src/main/Calculator.java
+                +++ b/src/main/Calculator.java
+                @@ -5,2 +5,2 @@
+                -        return left + right + 1;
+                -    }
+                +        return left + right;
+                +    }
+                """;
+
+        assertNull(PullRequestCommentPublisher.clickableSuggestion(
+                diff, "src/main/Calculator.java", 5, "        return left + right + 1;"));
     }
 }

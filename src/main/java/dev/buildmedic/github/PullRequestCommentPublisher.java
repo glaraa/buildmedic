@@ -41,16 +41,23 @@ public final class PullRequestCommentPublisher {
             InlineLocation location = findInlineLocation(repositoryPath, repository, pullRequest.number(),
                     report.proposedDiff());
             if (location != null) {
+                String inlineBody = renderComment(run, report, location.suggestion() == null);
+                if (location.suggestion() != null) {
+                    inlineBody += "\n\nApply this suggested replacement:\n" + location.suggestion();
+                }
                 ProcessRunner.Result inline = processes.run(repositoryPath,
                         "gh", "api", "repos/" + repository + "/pulls/" + pullRequest.number() + "/comments",
                         "--method", "POST",
-                        "-f", "body=" + body,
+                        "-f", "body=" + inlineBody,
                         "-f", "commit_id=" + currentHead,
                         "-f", "path=" + location.path(),
                         "-F", "line=" + location.line(),
                         "-f", "side=RIGHT");
                 if (inline.exitCode() == 0) {
-                    return new Result(pullRequest.number(), true, "Inline PR review comment posted.");
+                    String message = location.suggestion() == null
+                            ? "Inline PR review comment posted."
+                            : "Inline PR review comment with an Apply suggestion block posted.";
+                    return new Result(pullRequest.number(), true, message);
                 }
             }
         }
@@ -95,20 +102,23 @@ public final class PullRequestCommentPublisher {
             return null;
         }
 
-        Map<String, Set<Integer>> pullRequestAddedLines = new LinkedHashMap<>();
+        Map<String, Map<Integer, String>> pullRequestAddedLines = new LinkedHashMap<>();
         collectFiles(pages, pullRequestAddedLines);
         Map<String, Set<Integer>> proposedLines = parseAddedLines(proposedDiff);
         for (Map.Entry<String, Set<Integer>> proposed : proposedLines.entrySet()) {
-            Set<Integer> prLines = pullRequestAddedLines.get(proposed.getKey());
+            Map<Integer, String> prLines = pullRequestAddedLines.get(proposed.getKey());
             if (prLines == null) continue;
             for (int line : proposed.getValue()) {
-                if (prLines.contains(line)) return new InlineLocation(proposed.getKey(), line);
+                if (prLines.containsKey(line)) {
+                    String suggestion = clickableSuggestion(proposedDiff, proposed.getKey(), line, prLines.get(line));
+                    return new InlineLocation(proposed.getKey(), line, suggestion);
+                }
             }
         }
         return null;
     }
 
-    private void collectFiles(JsonNode node, Map<String, Set<Integer>> output) {
+    private void collectFiles(JsonNode node, Map<String, Map<Integer, String>> output) {
         if (node.isArray()) {
             for (JsonNode child : node) collectFiles(child, output);
             return;
@@ -117,9 +127,82 @@ public final class PullRequestCommentPublisher {
         String filename = node.path("filename").asText("");
         String patch = node.path("patch").asText("");
         if (!filename.isBlank() && !patch.isBlank()) {
-            output.computeIfAbsent(filename, ignored -> new LinkedHashSet<>())
-                    .addAll(parseAddedLines(filename, patch).getOrDefault(filename, Set.of()));
+            output.computeIfAbsent(filename, ignored -> new LinkedHashMap<>())
+                    .putAll(parseAddedLineContent(patch));
         }
+    }
+
+    static String clickableSuggestion(String proposedDiff, String path, int line, String currentPrLine) {
+        SingleLineReplacement replacement = parseSingleLineReplacement(proposedDiff);
+        if (replacement == null || !replacement.path().equals(path)
+                || !replacement.oldLine().equals(currentPrLine)
+                || !parseAddedLines(proposedDiff).getOrDefault(path, Set.of()).contains(line)
+                || replacement.newLine().contains("```")
+                || replacement.newLine().chars().anyMatch(Character::isISOControl)) {
+            return null;
+        }
+        return "```suggestion\n" + replacement.newLine() + "\n```";
+    }
+
+    static SingleLineReplacement parseSingleLineReplacement(String diff) {
+        String path = null;
+        String oldLine = null;
+        String newLine = null;
+        int fileCount = 0;
+        int hunkCount = 0;
+        int removedCount = 0;
+        int addedCount = 0;
+        boolean inHunk = false;
+        for (String line : diff.split("\\R", -1)) {
+            if (line.startsWith("diff --git ")) {
+                fileCount++;
+                inHunk = false;
+                continue;
+            }
+            if (line.startsWith("+++ b/") && !inHunk) {
+                path = line.substring("+++ b/".length());
+                continue;
+            }
+            if (HUNK.matcher(line).matches()) {
+                hunkCount++;
+                inHunk = true;
+                continue;
+            }
+            if (!inHunk || line.isEmpty()) continue;
+            if (line.startsWith("+")) {
+                addedCount++;
+                newLine = line.substring(1);
+            } else if (line.startsWith("-")) {
+                removedCount++;
+                oldLine = line.substring(1);
+            } else if (!line.startsWith(" ") && !line.startsWith("\\")) {
+                return null;
+            }
+        }
+        if (fileCount != 1 || hunkCount != 1 || removedCount != 1 || addedCount != 1
+                || path == null || oldLine == null || newLine == null) {
+            return null;
+        }
+        return new SingleLineReplacement(path, oldLine, newLine);
+    }
+
+    private static Map<Integer, String> parseAddedLineContent(String patch) {
+        Map<Integer, String> lines = new LinkedHashMap<>();
+        int nextLine = -1;
+        for (String line : patch.split("\\R", -1)) {
+            Matcher hunk = HUNK.matcher(line);
+            if (hunk.matches()) {
+                nextLine = Integer.parseInt(hunk.group(1));
+                continue;
+            }
+            if (nextLine < 0 || line.isEmpty()) continue;
+            if (line.startsWith("+")) {
+                lines.put(nextLine++, line.substring(1));
+            } else if (line.startsWith(" ")) {
+                nextLine++;
+            }
+        }
+        return lines;
     }
 
     static Map<String, Set<Integer>> parseAddedLines(String diff) {
@@ -150,15 +233,11 @@ public final class PullRequestCommentPublisher {
         return lines;
     }
 
-    private static Map<String, Set<Integer>> parseAddedLines(String path, String patch) {
-        StringBuilder unified = new StringBuilder()
-                .append("--- a/").append(path).append('\n')
-                .append("+++ b/").append(path).append('\n')
-                .append(patch);
-        return parseAddedLines(unified.toString());
+    private static String renderComment(GitHubCliClient.Run run, TriageReport report) {
+        return renderComment(run, report, true);
     }
 
-    private static String renderComment(GitHubCliClient.Run run, TriageReport report) {
+    private static String renderComment(GitHubCliClient.Run run, TriageReport report, boolean includeDiff) {
         StringBuilder body = new StringBuilder();
         body.append("BuildMedic automated triage (suggestion only; no patch was applied or deployed).\n\n");
         body.append("Failure category: ").append(report.category()).append('\n');
@@ -168,7 +247,7 @@ public final class PullRequestCommentPublisher {
         }
         body.append("Confidence: ").append(safeText(report.confidence(), 80)).append('\n');
         body.append("Patch status: ").append(report.patchAccepted() ? "proposal passed path/content checks" : "no usable patch").append('\n');
-        if (report.patchAccepted() && !report.proposedDiff().isBlank()) {
+        if (includeDiff && report.patchAccepted() && !report.proposedDiff().isBlank()) {
             body.append("\nSuggested change (review before applying):\n");
             body.append(safeDiff(report.proposedDiff(), 12_000)).append('\n');
         }
@@ -198,5 +277,6 @@ public final class PullRequestCommentPublisher {
         return safe.length() > limit ? safe.substring(0, limit) + "..." : safe;
     }
 
-    private record InlineLocation(String path, int line) {}
+    record SingleLineReplacement(String path, String oldLine, String newLine) {}
+    private record InlineLocation(String path, int line, String suggestion) {}
 }

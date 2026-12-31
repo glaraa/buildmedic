@@ -55,7 +55,7 @@ public final class TriageCommand implements Callable<Integer> {
     private boolean runTests;
 
     @Option(names = "--post-pr-comment",
-            description = "Post one inline (when mapped to a PR-added line) or overall comment on an associated same-repository PR.")
+            description = "Post an inline or overall PR comment; safe one-line changes can be offered as Apply suggestion blocks.")
     private boolean postPrComment;
 
     @Option(names = "--max-log-chars", description = "Maximum sanitized log excerpt sent to the model.", defaultValue = "24000")
