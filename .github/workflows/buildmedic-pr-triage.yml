@@ -32,7 +32,7 @@ jobs:
           java-version: "21"
 
       - name: Check GitHub CLI and local Ollama
-        shell: pwsh
+        shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -48,11 +48,11 @@ jobs:
           }
 
       - name: Build BuildMedic
-        shell: pwsh
+        shell: powershell
         run: .\mvnw.cmd --batch-mode --no-transfer-progress -DskipTests package
 
       - name: Triage failed PR run and post feedback
-        shell: pwsh
+        shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
