@@ -50,18 +50,27 @@ public final class GitHubCliClient {
         requireSuccess(result, "Could not read pull request details for the Actions run.");
         try {
             JsonNode root = mapper.readTree(result.stdout());
-            return parsePullRequests(root);
+            return parsePullRequests(root, repository);
         } catch (com.fasterxml.jackson.core.JsonProcessingException exception) {
             throw new IOException("GitHub returned invalid Actions run association data.");
         }
     }
 
-    static List<PullRequest> parsePullRequests(JsonNode root) {
+    static List<PullRequest> parsePullRequests(JsonNode root, String repository) {
         List<PullRequest> pullRequests = new ArrayList<>();
+        long baseRepositoryId = root.path("repository").path("id").asLong(0);
+        String baseRepository = root.path("repository").path("full_name").asText("");
         for (JsonNode pullRequest : root.path("pull_requests")) {
             int number = pullRequest.path("number").asInt(0);
             String sha = pullRequest.path("head").path("sha").asText("");
-            String headRepository = pullRequest.path("head").path("repo").path("full_name").asText("");
+            JsonNode headRepo = pullRequest.path("head").path("repo");
+            String headRepository = headRepo.path("full_name").asText("");
+            if (headRepository.isBlank()
+                    && baseRepositoryId > 0
+                    && headRepo.path("id").asLong(0) == baseRepositoryId
+                    && baseRepository.equalsIgnoreCase(repository)) {
+                headRepository = repository;
+            }
             if (number > 0 && sha.matches("[0-9a-fA-F]{40}") && !headRepository.isBlank()) {
                 pullRequests.add(new PullRequest(number, sha, headRepository));
             }
