@@ -36,28 +36,36 @@ public final class PullRequestCommentPublisher {
 
         String currentHead = currentHead(repositoryPath, repository, pullRequest.number());
         String body = renderComment(run, report);
-        if (report.patchAccepted() && !report.proposedDiff().isBlank()
-                && currentHead.equalsIgnoreCase(pullRequest.headSha())) {
-            InlineLocation location = findInlineLocation(repositoryPath, repository, pullRequest.number(),
-                    report.proposedDiff());
-            if (location != null) {
-                String inlineBody = renderComment(run, report, location.suggestion() == null);
-                if (location.suggestion() != null) {
-                    inlineBody += "\n\nApply this suggested replacement:\n" + location.suggestion();
-                }
-                ProcessRunner.Result inline = processes.run(repositoryPath,
-                        "gh", "api", "repos/" + repository + "/pulls/" + pullRequest.number() + "/comments",
-                        "--method", "POST",
-                        "-f", "body=" + inlineBody,
-                        "-f", "commit_id=" + currentHead,
-                        "-f", "path=" + location.path(),
-                        "-F", "line=" + location.line(),
-                        "-f", "side=RIGHT");
-                if (inline.exitCode() == 0) {
-                    String message = location.suggestion() == null
-                            ? "Inline PR review comment posted."
-                            : "Inline PR review comment with an Apply suggestion block posted.";
-                    return new Result(pullRequest.number(), true, message);
+        String fallbackReason = "No usable patch was available.";
+        if (report.patchAccepted() && !report.proposedDiff().isBlank()) {
+            if (!currentHead.equalsIgnoreCase(pullRequest.headSha())) {
+                fallbackReason = "The pull request head changed after the failed run.";
+            } else {
+                InlineLocation location = findInlineLocation(repositoryPath, repository, pullRequest.number(),
+                        report.proposedDiff());
+                if (location == null) {
+                    fallbackReason = "The proposed change did not match a PR-added line.";
+                } else {
+                    String inlineBody = renderComment(run, report, location.suggestion() == null);
+                    if (location.suggestion() != null) {
+                        inlineBody += "\n\nApply this suggested replacement:\n" + location.suggestion();
+                    }
+                    ProcessRunner.Result inline = processes.run(repositoryPath,
+                            "gh", "api", "repos/" + repository + "/pulls/" + pullRequest.number() + "/comments",
+                            "--method", "POST",
+                            "-f", "body=" + inlineBody,
+                            "-f", "commit_id=" + currentHead,
+                            "-f", "path=" + location.path(),
+                            "-F", "line=" + location.line(),
+                            "-f", "side=RIGHT");
+                    if (inline.exitCode() == 0) {
+                        String message = location.suggestion() == null
+                                ? "Inline PR review comment posted."
+                                : "Inline PR review comment with an Apply suggestion block posted.";
+                        return new Result(pullRequest.number(), true, message);
+                    }
+                    fallbackReason = "GitHub rejected the inline review-comment request (exit code "
+                            + inline.exitCode() + ").";
                 }
             }
         }
@@ -68,7 +76,7 @@ public final class PullRequestCommentPublisher {
         if (overall.exitCode() != 0) {
             throw new IOException("Could not post a PR comment. Verify the workflow token has issues and pull-requests write permissions.");
         }
-        return new Result(pullRequest.number(), false, "Overall PR comment posted.");
+        return new Result(pullRequest.number(), false, fallbackReason + " Overall PR comment posted.");
     }
 
     private String currentHead(Path repositoryPath, String repository, int pullRequestNumber)
@@ -104,18 +112,43 @@ public final class PullRequestCommentPublisher {
 
         Map<String, Map<Integer, String>> pullRequestAddedLines = new LinkedHashMap<>();
         collectFiles(pages, pullRequestAddedLines);
+        return mapInlineLocation(proposedDiff, pullRequestAddedLines);
+    }
+
+    static InlineLocation mapInlineLocation(
+            String proposedDiff, Map<String, Map<Integer, String>> pullRequestAddedLines) {
+        SingleLineReplacement replacement = parseSingleLineReplacement(proposedDiff);
+        if (replacement != null) {
+            Map<Integer, String> prLines = pullRequestAddedLines.get(replacement.path());
+            if (prLines == null) return null;
+            Integer matchingLine = uniqueLineWithContent(prLines, replacement.oldLine());
+            if (matchingLine == null) return null;
+            String suggestion = clickableSuggestion(proposedDiff, replacement.path(), replacement.oldLine());
+            return new InlineLocation(replacement.path(), matchingLine, suggestion);
+        }
+
         Map<String, Set<Integer>> proposedLines = parseAddedLines(proposedDiff);
         for (Map.Entry<String, Set<Integer>> proposed : proposedLines.entrySet()) {
             Map<Integer, String> prLines = pullRequestAddedLines.get(proposed.getKey());
             if (prLines == null) continue;
             for (int line : proposed.getValue()) {
                 if (prLines.containsKey(line)) {
-                    String suggestion = clickableSuggestion(proposedDiff, proposed.getKey(), line, prLines.get(line));
-                    return new InlineLocation(proposed.getKey(), line, suggestion);
+                    return new InlineLocation(proposed.getKey(), line, null);
                 }
             }
         }
         return null;
+    }
+
+    private static Integer uniqueLineWithContent(Map<Integer, String> lines, String content) {
+        Integer matchingLine = null;
+        for (Map.Entry<Integer, String> line : lines.entrySet()) {
+            if (line.getValue().equals(content)) {
+                if (matchingLine != null) return null;
+                matchingLine = line.getKey();
+            }
+        }
+        return matchingLine;
     }
 
     private void collectFiles(JsonNode node, Map<String, Map<Integer, String>> output) {
@@ -132,11 +165,10 @@ public final class PullRequestCommentPublisher {
         }
     }
 
-    static String clickableSuggestion(String proposedDiff, String path, int line, String currentPrLine) {
+    static String clickableSuggestion(String proposedDiff, String path, String currentPrLine) {
         SingleLineReplacement replacement = parseSingleLineReplacement(proposedDiff);
         if (replacement == null || !replacement.path().equals(path)
                 || !replacement.oldLine().equals(currentPrLine)
-                || !parseAddedLines(proposedDiff).getOrDefault(path, Set.of()).contains(line)
                 || replacement.newLine().contains("```")
                 || replacement.newLine().chars().anyMatch(Character::isISOControl)) {
             return null;
@@ -278,5 +310,5 @@ public final class PullRequestCommentPublisher {
     }
 
     record SingleLineReplacement(String path, String oldLine, String newLine) {}
-    private record InlineLocation(String path, int line, String suggestion) {}
+    record InlineLocation(String path, int line, String suggestion) {}
 }
