@@ -1,7 +1,7 @@
 # BuildMedic
 
 BuildMedic is a local Java CLI prototype for triaging failed GitHub Actions runs. It fetches run metadata and logs with the GitHub CLI, redacts common credential patterns, and gives a locally running Ollama model a bounded failure excerpt plus relevant Java files from the failed commit. It validates the model's unified diff and only applies/runs it in a temporary Git worktree when you explicitly pass `--run-tests`.
-
+ 
 BuildMedic does **not** push, commit, create pull requests, execute model-generated shell commands, or modify your original checkout. Its optional PR-feedback mode posts a review comment only; a suggestion is not proof that a fix is correct.
 
 ## Requirements
@@ -207,14 +207,14 @@ Reports are printed to the terminal. Add `--report json --output buildmedic-repo
 
 ## End-to-end demo: create a deliberate failing run
 
-The `examples/ci-fixture` Maven project is normally green. Use a short-lived branch to commit a deterministic failing test so Actions has a real failed commit to analyze:
+The `examples/ci-fixture` Maven project is normally green. Use a short-lived branch to commit a deterministic production-code bug while keeping its test correct. This makes the repair target (`Calculator.java`) part of the PR diff, which is useful for exercising inline feedback:
 
 ```powershell
 git switch -c demo/intentional-test-failure
 .\scripts\induce-demo-failure.ps1
 git diff --check
-git add examples/ci-fixture/src/test/java/dev/buildmedic/fixture/CalculatorTest.java
-git commit -m "demo: introduce an intentional test failure"
+git add examples/ci-fixture/src/main/java/dev/buildmedic/fixture/Calculator.java examples/ci-fixture/src/test/java/dev/buildmedic/fixture/CalculatorTest.java
+git commit -m "demo: introduce an intentional calculator bug"
 git push -u origin demo/intentional-test-failure
 ```
 
@@ -224,11 +224,11 @@ Wait for the `BuildMedic CI` workflow to fail, then find its run ID:
 gh run list --repo OWNER/REPOSITORY --branch demo/intentional-test-failure
 ```
 
-Run the triage command above with that run ID. The expected repair is the fixture's incorrect test expectation. Review the proposed diff first. If you want BuildMedic to test it, rerun the same command with `--run-tests`; it will test against the failed commit in a temporary worktree. Restore the demo branch afterward:
+Run the triage command above with that run ID. The expected repair is to restore the calculator's correct addition implementation; because `Calculator.java` is changed in the PR, an inline comment can be anchored to the proposed code line. Review the proposed diff first. If you want BuildMedic to test it, rerun the same command with `--run-tests`; it will test against the failed commit in a temporary worktree. Restore the demo branch afterward:
 
 ```powershell
 .\scripts\reset-demo-failure.ps1
-git add examples/ci-fixture/src/test/java/dev/buildmedic/fixture/CalculatorTest.java
+git add examples/ci-fixture/src/main/java/dev/buildmedic/fixture/Calculator.java examples/ci-fixture/src/test/java/dev/buildmedic/fixture/CalculatorTest.java
 git commit -m "demo: restore passing fixture"
 git push
 ```
