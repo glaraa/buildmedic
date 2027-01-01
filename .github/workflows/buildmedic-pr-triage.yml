@@ -19,11 +19,27 @@ jobs:
       contains(toJSON(github.event.workflow_run.pull_requests), '"number"')
     runs-on: [self-hosted, Windows, X64, buildmedic]
     timeout-minutes: 20
+    env:
+      BUILDMEDIC_REPOSITORY: glaraa/buildmedic
+      BUILDMEDIC_REF: master
+      BUILDMEDIC_PATH: buildmedic
+      TARGET_REPO_PATH: target
+      TARGET_TEST_PATH: examples/ci-fixture
     steps:
-      - name: Check out trusted default branch
+      - name: Check out target repository
         uses: actions/checkout@v4
         with:
+          repository: ${{ github.repository }}
           ref: ${{ github.event.repository.default_branch }}
+          path: ${{ env.TARGET_REPO_PATH }}
+
+      - name: Check out BuildMedic source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.BUILDMEDIC_REPOSITORY }}
+          ref: ${{ env.BUILDMEDIC_REF }}
+          path: ${{ env.BUILDMEDIC_PATH }}
+          token: ${{ secrets.BUILDMEDIC_CHECKOUT_TOKEN || github.token }}
 
       - name: Set up Java 21
         uses: actions/setup-java@v4
@@ -49,6 +65,7 @@ jobs:
 
       - name: Build BuildMedic
         shell: powershell
+        working-directory: ${{ env.BUILDMEDIC_PATH }}
         run: .\mvnw.cmd --batch-mode --no-transfer-progress -DskipTests package
 
       - name: Triage failed PR run and post feedback
@@ -57,12 +74,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
+        working-directory: ${{ env.BUILDMEDIC_PATH }}
         run: |
+          $targetRepoPath = Join-Path $env:GITHUB_WORKSPACE $env:TARGET_REPO_PATH
           java -jar .\target\buildmedic-0.1.0.jar triage `
             --repo "$env:REPOSITORY" `
             --run-id "$env:RUN_ID" `
-            --repo-path "$env:GITHUB_WORKSPACE" `
-            --test-path examples/ci-fixture `
+            --repo-path "$targetRepoPath" `
+            --test-path "$env:TARGET_TEST_PATH" `
             --model qwen2.5-coder:7b `
             --report json `
             --output buildmedic-report.json `
@@ -78,6 +97,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: buildmedic-report-${{ github.event.workflow_run.id }}
-          path: buildmedic-report.json
+          path: ${{ env.TARGET_REPO_PATH }}/buildmedic-report.json
           if-no-files-found: ignore
           retention-days: 7
