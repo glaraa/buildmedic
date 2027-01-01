@@ -1,7 +1,7 @@
 # BuildMedic
 
 BuildMedic is a local Java CLI prototype for triaging failed GitHub Actions runs. It fetches run metadata and logs with the GitHub CLI, redacts common credential patterns, and gives a locally running Ollama model a bounded failure excerpt plus relevant Java files from the failed commit. It validates the model's unified diff and only applies/runs it in a temporary Git worktree when you explicitly pass `--run-tests`.
-
+ 
 BuildMedic does **not** push, commit, create pull requests, execute model-generated shell commands, or modify your original checkout. Its optional PR-feedback mode posts a review comment only; a suggestion is not proof that a fix is correct.
 
 ## Requirements
